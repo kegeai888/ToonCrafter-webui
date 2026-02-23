@@ -7,18 +7,28 @@ from utils.utils import instantiate_from_config
 from huggingface_hub import hf_hub_download
 from einops import repeat
 import torchvision.transforms as transforms
-from pytorch_lightning import seed_everything
+import random
+import numpy as np
 from einops import rearrange
 
+def seed_everything(seed):
+    seed = int(seed)
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    return seed
+
 class Image2Video():
-    def __init__(self,result_dir='./tmp/',gpu_num=1,resolution='256_256') -> None:
+    def __init__(self,result_dir='./outputs/',gpu_num=1,resolution='256_256') -> None:
         self.resolution = (int(resolution.split('_')[0]), int(resolution.split('_')[1])) #hw
         self.download_model()
-        
+
         self.result_dir = result_dir
         if not os.path.exists(self.result_dir):
-            os.mkdir(self.result_dir)
-        ckpt_path='checkpoints/tooncrafter_'+resolution.split('_')[1]+'_interp_v1/model.ckpt'
+            os.makedirs(self.result_dir, exist_ok=True)
+        ckpt_path='@models/tooncrafter_'+resolution.split('_')[1]+'_interp_v1/model.ckpt'
         config_file='configs/inference_'+resolution.split('_')[1]+'_v1.0.yaml'
         config = OmegaConf.load(config_file)
         model_config = config.pop("model", OmegaConf.create())
@@ -31,6 +41,13 @@ class Image2Video():
             assert os.path.exists(ckpt_path), "Error: checkpoint Not Found!"
             model = load_model_checkpoint(model, ckpt_path)
             model.eval()
+            # Set decode chunk size to reduce VRAM usage
+            decode_chunk_size = 2
+            if hasattr(model, 'en_and_decode_n_samples_a_time'):
+                model.en_and_decode_n_samples_a_time = decode_chunk_size
+                print(f"[INFO] Set en_and_decode_n_samples_a_time={decode_chunk_size}")
+            # Low-VRAM mode only when using the smallest decode chunk size
+            model.low_vram_mode = (decode_chunk_size == 1)
             model_list.append(model)
         self.model_list = model_list
         self.save_fps = 8
@@ -42,6 +59,7 @@ class Image2Video():
             transforms.CenterCrop(self.resolution),
             ])
         torch.cuda.empty_cache()
+        os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
         print('start:', prompt, time.strftime('%Y-%m-%d %H:%M:%S',time.localtime(time.time())))
         start = time.time()
         gpu_id=0
@@ -103,26 +121,29 @@ class Image2Video():
             if image2 is None:
                 batch_samples = batch_samples[:,:,:,:-1,...]
             ## b,samples,c,t,h,w
+            timestamp = time.strftime('%Y%m%d%H%M%S', time.localtime())
             prompt_str = prompt.replace("/", "_slash_") if "/" in prompt else prompt
             prompt_str = prompt_str.replace(" ", "_") if " " in prompt else prompt_str
             prompt_str=prompt_str[:40]
             if len(prompt_str) == 0:
                 prompt_str = 'empty_prompt'
+            filename = f'outputs_{timestamp}_{prompt_str}'
 
-        save_videos(batch_samples, self.result_dir, filenames=[prompt_str], fps=self.save_fps)
-        print(f"Saved in {prompt_str}. Time used: {(time.time() - start):.2f} seconds")
+        save_videos(batch_samples, self.result_dir, filenames=[filename], fps=self.save_fps)
+        print(f"Saved in {filename}. Time used: {(time.time() - start):.2f} seconds")
         model = model.cpu()
-        return os.path.join(self.result_dir, f"{prompt_str}.mp4")
+        return os.path.join(self.result_dir, f"{filename}.mp4")
     
     def download_model(self):
         REPO_ID = 'Doubiiu/ToonCrafter'
         filename_list = ['model.ckpt']
-        if not os.path.exists('./checkpoints/tooncrafter_'+str(self.resolution[1])+'_interp_v1/'):
-            os.makedirs('./checkpoints/tooncrafter_'+str(self.resolution[1])+'_interp_v1/')
+        model_dir = './@models/tooncrafter_'+str(self.resolution[1])+'_interp_v1/'
+        if not os.path.exists(model_dir):
+            os.makedirs(model_dir, exist_ok=True)
         for filename in filename_list:
-            local_file = os.path.join('./checkpoints/tooncrafter_'+str(self.resolution[1])+'_interp_v1/', filename)
+            local_file = os.path.join(model_dir, filename)
             if not os.path.exists(local_file):
-                hf_hub_download(repo_id=REPO_ID, filename=filename, local_dir='./checkpoints/tooncrafter_'+str(self.resolution[1])+'_interp_v1/', local_dir_use_symlinks=False)
+                hf_hub_download(repo_id=REPO_ID, filename=filename, local_dir=model_dir, local_dir_use_symlinks=False)
     
     def get_latent_z_with_hidden_states(self, model, videos):
         b, c, t, h, w = videos.shape

@@ -54,6 +54,7 @@ def batch_ddim_sampling(model, cond, noise_shape, n_samples=1, ddim_steps=50, dd
     additional_decode_kwargs = {'ref_context': hs}
     x_T = None
     batch_variants = []
+    low_vram_mode = bool(getattr(model, "low_vram_mode", False))
 
     for _ in range(n_samples):
         if ddim_sampler is not None:
@@ -77,13 +78,15 @@ def batch_ddim_sampling(model, cond, noise_shape, n_samples=1, ddim_steps=50, dd
         ## reconstruct from latent to pixel space
         batch_images = model.decode_first_stage(samples, **additional_decode_kwargs)
 
-        index = list(range(samples.shape[2]))
-        del index[1]
-        del index[-2]
-        samples = samples[:,:,index,:,:]
-        ## reconstruct from latent to pixel space
-        batch_images_middle = model.decode_first_stage(samples, **additional_decode_kwargs)
-        batch_images[:,:,batch_images.shape[2]//2-1:batch_images.shape[2]//2+1] = batch_images_middle[:,:,batch_images.shape[2]//2-2:batch_images.shape[2]//2]
+        # In low-VRAM mode, skip the second decode pass for middle-frame refinement
+        if not low_vram_mode:
+            index = list(range(samples.shape[2]))
+            del index[1]
+            del index[-2]
+            samples = samples[:,:,index,:,:]
+            ## reconstruct from latent to pixel space
+            batch_images_middle = model.decode_first_stage(samples, **additional_decode_kwargs)
+            batch_images[:,:,batch_images.shape[2]//2-1:batch_images.shape[2]//2+1] = batch_images_middle[:,:,batch_images.shape[2]//2-2:batch_images.shape[2]//2]
 
 
 

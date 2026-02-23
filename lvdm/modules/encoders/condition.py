@@ -214,9 +214,14 @@ class FrozenOpenCLIPEmbedder(AbstractEncoder):
     def encode_with_transformer(self, text):
         x = self.model.token_embedding(text)  # [batch_size, n_ctx, d_model]
         x = x + self.model.positional_embedding
-        x = x.permute(1, 0, 2)  # NLD -> LND
-        x = self.text_transformer_forward(x, attn_mask=self.model.attn_mask)
-        x = x.permute(1, 0, 2)  # LND -> NLD
+
+        if getattr(self.model.transformer, "batch_first", False):
+            x = self.text_transformer_forward(x, attn_mask=self.model.attn_mask)  # NLD
+        else:
+            x = x.permute(1, 0, 2)  # NLD -> LND
+            x = self.text_transformer_forward(x, attn_mask=self.model.attn_mask)
+            x = x.permute(1, 0, 2)  # LND -> NLD
+
         x = self.model.ln_final(x)
         return x
 
@@ -343,7 +348,7 @@ class FrozenOpenCLIPImageEmbedderV2(AbstractEncoder):
         x = self.preprocess(x)
 
         # to patches - whether to use dual patchnorm - https://arxiv.org/abs/2302.01327v1
-        if self.model.visual.input_patchnorm:
+        if getattr(self.model.visual, "input_patchnorm", False):
             # einops - rearrange(x, 'b c (h p1) (w p2) -> b (h w) (c p1 p2)')
             x = x.reshape(x.shape[0], x.shape[1], self.model.visual.grid_size[0], self.model.visual.patch_size[0], self.model.visual.grid_size[1], self.model.visual.patch_size[1])
             x = x.permute(0, 2, 4, 1, 3, 5)
@@ -365,9 +370,12 @@ class FrozenOpenCLIPImageEmbedderV2(AbstractEncoder):
         x = self.model.visual.patch_dropout(x)
         x = self.model.visual.ln_pre(x)
 
-        x = x.permute(1, 0, 2)  # NLD -> LND
-        x = self.model.visual.transformer(x)
-        x = x.permute(1, 0, 2)  # LND -> NLD
+        if getattr(self.model.visual.transformer, "batch_first", False):
+            x = self.model.visual.transformer(x)  # NLD
+        else:
+            x = x.permute(1, 0, 2)  # NLD -> LND
+            x = self.model.visual.transformer(x)
+            x = x.permute(1, 0, 2)  # LND -> NLD
 
         return x
 

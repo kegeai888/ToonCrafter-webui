@@ -8,3 +8,12 @@ checkpoints
 results
 backup
 LOG
+
+# local runtime/cache artifacts
+/@models/
+/models/
+/outputs/
+.ipynb_checkpoints/
+
+# local helper script (do not commit)
+cc.sh

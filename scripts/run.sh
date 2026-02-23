@@ -1,5 +1,5 @@
 
-ckpt=checkpoints/tooncrafter_512_interp_v1/model.ckpt
+ckpt=@models/tooncrafter_512_interp_v1/model.ckpt
 config=configs/inference_512_v1.0.yaml
 
 prompt_dir=prompts/512_interp/

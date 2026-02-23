@@ -25,6 +25,8 @@ From CUHK and Tencent AI Lab.
 
 ⚠️ We have not set up any official profit-making projects or web applications. Please be cautious!!!
 
+> WebUI fork repository: **https://github.com/kegeai888/ToonCrafter-webui**
+
 🤗 ToonCrafter can interpolate two cartoon images by leveraging the pre-trained image-to-video diffusion priors. Please check our project page and paper for more information. <br>
 
 

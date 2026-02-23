@@ -12,71 +12,138 @@ i2v_examples_interp_512 = [
 ]
 
 
+# 自定义 CSS 样式
+custom_css = """
+    .gradio-container {
+        width: 90vw !important;
+        max-width: 90vw !important;
+        margin-left: 5vw !important;
+        margin-right: 5vw !important;
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+    }
+    .gradio-container .block,
+    .gradio-container .gr-group,
+    .gradio-container .gr-form,
+    .gradio-container .gr-panel {
+        width: 100% !important;
+        max-width: 100% !important;
+    }
+    .header-box {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        padding: 30px;
+        text-align: center;
+        border-radius: 10px;
+        margin-bottom: 20px;
+    }
+    .header-title {
+        color: white;
+        font-size: 2.5em;
+        font-weight: bold;
+        text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        margin-bottom: 10px;
+    }
+    .header-subtitle {
+        color: white;
+        font-size: 1.1em;
+        text-shadow: 1px 1px 2px rgba(0,0,0,0.3);
+        margin: 5px 0;
+    }
+    #result-video {
+        display: flex;
+        justify-content: center;
+    }
+    #result-video video {
+        display: block;
+        width: auto !important;
+        max-width: 800px !important;
+        margin: 0 auto !important;
+    }
+"""
 
 
-def dynamicrafter_demo(result_dir='./tmp/', res=512):
+def dynamicrafter_demo(result_dir='./outputs/', res=512):
     if res == 1024:
         resolution = '576_1024'
-        css = """#input_img {max-width: 1024px !important} #output_vid {max-width: 1024px; max-height:576px}"""
     elif res == 512:
         resolution = '320_512'
-        css = """#input_img {max-width: 512px !important} #output_vid {max-width: 512px; max-height: 320px} #input_img2 {max-width: 512px !important} #output_vid {max-width: 512px; max-height: 320px}"""
     elif res == 256:
         resolution = '256_256'
-        css = """#input_img {max-width: 256px !important} #output_vid {max-width: 256px; max-height: 256px}"""
     else:
         raise NotImplementedError(f"Unsupported resolution: {res}")
+
     image2video = Image2Video(result_dir, resolution=resolution)
-    with gr.Blocks(analytics_enabled=False, css=css) as dynamicrafter_iface:
 
+    with gr.Blocks(theme=gr.themes.Soft(), css=custom_css) as dynamicrafter_iface:
+        # 标题区域
+        gr.HTML("""
+            <div class="header-box">
+                <div class="header-title">ToonCrafter 动画生成器</div>
+                <div class="header-subtitle">webUI二次开发 by 科哥 | 微信：312088415 公众号：科哥玩AI</div>
+                <div class="header-subtitle">承诺永远开源使用 但是需要保留本人版权信息！</div>
+            </div>
+        """)
 
-
-        with gr.Tab(label='ToonCrafter_320x512'):
-            with gr.Column():
-                with gr.Row():
-                    with gr.Column():
-                        with gr.Row():
-                            i2v_input_image = gr.Image(label="Input Image1",elem_id="input_img")
-                        with gr.Row():
-                            i2v_input_text = gr.Text(label='Prompts')
-                        with gr.Row():
-                            i2v_seed = gr.Slider(label='Random Seed', minimum=0, maximum=50000, step=1, value=123)
-                            i2v_eta = gr.Slider(minimum=0.0, maximum=1.0, step=0.1, label='ETA', value=1.0, elem_id="i2v_eta")
-                            i2v_cfg_scale = gr.Slider(minimum=1.0, maximum=15.0, step=0.5, label='CFG Scale', value=7.5, elem_id="i2v_cfg_scale")
-                        with gr.Row():
-                            i2v_steps = gr.Slider(minimum=1, maximum=60, step=1, elem_id="i2v_steps", label="Sampling steps", value=50)
-                            i2v_motion = gr.Slider(minimum=5, maximum=30, step=1, elem_id="i2v_motion", label="FPS", value=10)
-                        i2v_end_btn = gr.Button("Generate")
-                    with gr.Column():
-                        with gr.Row():
-                            i2v_input_image2 = gr.Image(label="Input Image2",elem_id="input_img2")
-                        with gr.Row():
-                            i2v_output_video = gr.Video(label="Generated Video",elem_id="output_vid",autoplay=True,show_share_button=True)
-
-                gr.Examples(examples=i2v_examples_interp_512,
-                            inputs=[i2v_input_image, i2v_input_text, i2v_steps, i2v_cfg_scale, i2v_eta, i2v_motion, i2v_seed, i2v_input_image2],
-                            outputs=[i2v_output_video],
-                            fn = image2video.get_image,
-                            cache_examples=False,
+        with gr.Column():
+            # 输入区
+            with gr.Group():
+                gr.Markdown("### 📥 输入设置")
+                input_image1 = gr.Image(label="起始帧图片", type="numpy")
+                input_image2 = gr.Image(label="结束帧图片", type="numpy")
+                prompt = gr.Textbox(
+                    label="提示词",
+                    placeholder="描述动画内容，例如：一个行走的人、动漫场景等",
+                    lines=2
                 )
-            i2v_end_btn.click(inputs=[i2v_input_image, i2v_input_text, i2v_steps, i2v_cfg_scale, i2v_eta, i2v_motion, i2v_seed, i2v_input_image2],
-                            outputs=[i2v_output_video],
-                            fn = image2video.get_image
+
+            # 参数区
+            with gr.Group():
+                gr.Markdown("### ⚙️ 生成参数")
+                with gr.Row():
+                    steps = gr.Slider(1, 60, 50, step=1, label="采样步数 (Steps)")
+                    cfg_scale = gr.Slider(1.0, 15.0, 7.5, step=0.5, label="CFG强度 (CFG Scale)")
+                with gr.Row():
+                    fps = gr.Slider(5, 30, 10, step=1, label="帧率 (FPS)")
+                    seed = gr.Slider(0, 50000, 123, step=1, label="随机种子 (Seed)")
+                eta = gr.Slider(0.0, 1.0, 1.0, step=0.1, label="ETA")
+
+            generate_btn = gr.Button("🎬 生成动画", variant="primary", size="lg")
+
+            # 输出区
+            with gr.Group():
+                gr.Markdown("### 🎥 生成结果")
+                output_video = gr.Video(label="生成的视频", autoplay=True, elem_id="result-video")
+
+            # 示例
+            gr.Markdown("### 💡 示例")
+            gr.Examples(
+                examples=i2v_examples_interp_512,
+                inputs=[input_image1, prompt, steps, cfg_scale, eta, fps, seed, input_image2],
+                outputs=[output_video],
+                fn=image2video.get_image,
+                cache_examples=False,
             )
 
+        # 绑定事件
+        generate_btn.click(
+            fn=image2video.get_image,
+            inputs=[input_image1, prompt, steps, cfg_scale, eta, fps, seed, input_image2],
+            outputs=[output_video]
+        )
 
     return dynamicrafter_iface
+
 
 def get_parser():
     parser = argparse.ArgumentParser()
     return parser
 
+
 if __name__ == "__main__":
     parser = get_parser()
     args = parser.parse_args()
 
-    result_dir = os.path.join('./', 'results')
+    result_dir = os.path.join('./', 'outputs')
     dynamicrafter_iface = dynamicrafter_demo(result_dir)
     dynamicrafter_iface.queue(max_size=12)
-    dynamicrafter_iface.launch(max_threads=1)
-    # dynamicrafter_iface.launch(server_name='0.0.0.0', server_port=80, max_threads=1)
+    dynamicrafter_iface.launch(server_name='0.0.0.0', server_port=7860, max_threads=1)

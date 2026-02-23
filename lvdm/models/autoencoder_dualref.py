@@ -238,6 +238,9 @@ def make_attn(in_channels, attn_type="vanilla", attn_kwargs=None):
         assert attn_kwargs is None
         return AttnBlock(in_channels)
     elif attn_type == "vanilla-xformers":
+        if not XFORMERS_IS_AVAILABLE:
+            logpy.warning("xformers is unavailable, fallback to vanilla attention.")
+            return AttnBlock(in_channels)
         logpy.info(
             f"building MemoryEfficientAttnBlock with {in_channels} in_channels..."
         )
@@ -279,7 +282,17 @@ class MemoryEfficientCrossAttentionWrapperFusion(MemoryEfficientCrossAttention):
         q = self.to_q(h_)
 
 
-        b, c, l, h, w = context.shape
+        b, c, l, h_ctx, w_ctx = context.shape
+        # Downsample context spatially to reduce VRAM usage
+        # Only downsample if context is larger than query
+        if h_ctx * w_ctx > h * w * 4:  # If context is 4x larger
+            context = rearrange(context, "b c l h w -> (b l) c h w")
+            context = torch.nn.functional.interpolate(
+                context, size=(h, w), mode="bilinear", align_corners=False
+            )
+            context = rearrange(context, "(b l) c h w -> b c l h w", l=l)
+            h_ctx, w_ctx = h, w
+
         context = rearrange(context, "b c l h w -> (b l) (h w) c")
         k = self.to_k(context)
         v = self.to_v(context)
@@ -303,29 +316,43 @@ class MemoryEfficientCrossAttentionWrapperFusion(MemoryEfficientCrossAttention):
         )
 
         # actually compute the attention, what we cannot get enough of
-        if version.parse(xformers.__version__) >= version.parse("0.0.21"):
-            # NOTE: workaround for
-            # https://github.com/facebookresearch/xformers/issues/845
-            max_bs = 32768
+        if XFORMERS_IS_AVAILABLE:
+            if version.parse(xformers.__version__) >= version.parse("0.0.21"):
+                # NOTE: workaround for
+                # https://github.com/facebookresearch/xformers/issues/845
+                max_bs = 32768
+                N = q.shape[0]
+                n_batches = math.ceil(N / max_bs)
+                out = list()
+                for i_batch in range(n_batches):
+                    batch = slice(i_batch * max_bs, (i_batch + 1) * max_bs)
+                    out.append(
+                        xformers.ops.memory_efficient_attention(
+                            q[batch],
+                            k[batch],
+                            v[batch],
+                            attn_bias=None,
+                            op=self.attention_op,
+                        )
+                    )
+                out = torch.cat(out, 0)
+            else:
+                out = xformers.ops.memory_efficient_attention(
+                    q, k, v, attn_bias=None, op=self.attention_op
+                )
+        else:
+            max_bs = 32  # Reduced from 256 to 32 for lower VRAM usage
             N = q.shape[0]
             n_batches = math.ceil(N / max_bs)
             out = list()
             for i_batch in range(n_batches):
                 batch = slice(i_batch * max_bs, (i_batch + 1) * max_bs)
                 out.append(
-                    xformers.ops.memory_efficient_attention(
-                        q[batch],
-                        k[batch],
-                        v[batch],
-                        attn_bias=None,
-                        op=self.attention_op,
+                    torch.nn.functional.scaled_dot_product_attention(
+                        q[batch], k[batch], v[batch]
                     )
                 )
             out = torch.cat(out, 0)
-        else:
-            out = xformers.ops.memory_efficient_attention(
-                q, k, v, attn_bias=None, op=self.attention_op
-            )
 
         # TODO: Use this directly in the attention operation, as a bias
         if exists(mask):
